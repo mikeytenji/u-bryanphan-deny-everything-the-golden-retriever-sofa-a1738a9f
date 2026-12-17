@@ -57,8 +57,11 @@ The artwork is bundled as `entry.jpg` (baseline JPEG, exactly
 1024x1024, quality 88, about 275 KB — well under the 1 MiB gate).
 `main.py` uses only the Python standard library: it validates the
 bundled image (exists, within size limit, JPEG magic bytes, and a
-pure-stdlib parse of the JPEG start-of-frame marker confirming
-1024x1024), copies it byte-for-byte to `entry.png` in the output
+pure-stdlib parse of the JPEG start-of-frame marker confirming a
+baseline DCT frame — SOF0 marker 0xC0 — with 8-bit sample precision,
+3 color components, and 1024x1024 dimensions; progressive, 12-bit or
+grayscale re-encodes are rejected), copies it byte-for-byte to
+`entry.png` in the output
 directory, then reads the result back and verifies size and SHA-256
 against the source. Output is deterministic: identical bytes on every
 run, no randomness, no timestamps.
@@ -74,7 +77,9 @@ the current working directory).
 
 ## Validation summary
 
-- `entry.jpg`: JPEG, 1024x1024, 274,709 bytes (limit 1,048,576).
+- `entry.jpg`: baseline DCT JPEG (SOF0), 8-bit precision, 3 color
+  components, 1024x1024, 274,709 bytes (limit 1,048,576) — all
+  confirmed by `main.py`'s start-of-frame parse on every run.
 - Two consecutive runs produced byte-identical `entry.png` output,
   matching the bundled `entry.jpg` exactly (SHA-256 verified by the
   program itself on every run).

@@ -45,9 +45,10 @@ clearest sofa wreckage, and the shortest, funniest line of denial.
 Validation
 ----------
 Before copying, the program checks that the bundled image exists, is
-within the 1 MiB limit, carries JPEG magic bytes, and really is
-1024x1024 by parsing the JPEG start-of-frame marker with the standard
-library only (the sandbox has no Pillow). After copying it reads the
+within the 1 MiB limit, carries JPEG magic bytes, and really is a
+baseline DCT (SOF0, marker 0xC0), 8-bit, 3-component 1024x1024 frame
+by parsing the JPEG start-of-frame marker with the standard library
+only (the sandbox has no Pillow). After copying it reads the
 destination back and compares size and SHA-256 hash with the source.
 Any failure exits nonzero with a clear message.
 """
@@ -68,13 +69,16 @@ def fail(message):
     return 1
 
 
-def jpeg_dimensions(data):
-    """Return (width, height) parsed from a JPEG byte string.
+def jpeg_frame_info(data):
+    """Return frame details parsed from a JPEG byte string.
 
     Walks the marker segments after the SOI marker until a start-of-frame
     segment (SOF0-SOF15, excluding DHT/JPG/DAC) is found; its payload is
-    precision(1) + height(2) + width(2). Returns None if the data is not
-    a parseable JPEG.
+    precision(1) + height(2) + width(2) + components(1). Returns a tuple
+    (width, height, precision, components, marker), or None if the data
+    is not a parseable JPEG. The caller checks the marker, precision and
+    component count so a progressive, 12-bit or grayscale re-encode of
+    the artwork is rejected instead of silently shipped.
     """
     if len(data) < 4 or data[0] != 0xFF or data[1] != 0xD8:
         return None
@@ -100,11 +104,13 @@ def jpeg_dimensions(data):
             return None
         is_sof = 0xC0 <= marker <= 0xCF and marker not in (0xC4, 0xC8, 0xCC)
         if is_sof:
-            if seg_len < 7:
+            if seg_len < 8:
                 return None
+            precision = data[pos + 4]
             height = (data[pos + 5] << 8) | data[pos + 6]
             width = (data[pos + 7] << 8) | data[pos + 8]
-            return (width, height)
+            components = data[pos + 9]
+            return (width, height, precision, components, marker)
         pos += 2 + seg_len
     return None
 
@@ -143,14 +149,32 @@ def main():
         )
     if data[0] != 0xFF or data[1] != 0xD8 or data[-2] != 0xFF or data[-1] != 0xD9:
         return fail("bundled image lacks JPEG magic bytes (SOI/EOI)")
-    dims = jpeg_dimensions(data)
-    if dims is None:
+    frame = jpeg_frame_info(data)
+    if frame is None:
         return fail("could not parse JPEG frame header in " + source)
-    if dims != (EXPECTED_WIDTH, EXPECTED_HEIGHT):
+    width, height, precision, components, marker = frame
+    if marker != 0xC0:
         return fail(
-            "bundled image is " + str(dims[0]) + "x" + str(dims[1])
+            "bundled image frame marker is 0x" + format(marker, "02X")
+            + ", expected 0xC0 (baseline DCT); progressive or lossless "
+            + "JPEGs are not accepted"
+        )
+    if precision != 8:
+        return fail(
+            "bundled image sample precision is " + str(precision)
+            + " bits, expected 8 bits"
+        )
+    if components != 3:
+        return fail(
+            "bundled image has " + str(components)
+            + " color components, expected 3 (YCbCr)"
+        )
+    if (width, height) != (EXPECTED_WIDTH, EXPECTED_HEIGHT):
+        return fail(
+            "bundled image is " + str(width) + "x" + str(height)
             + ", expected " + str(EXPECTED_WIDTH) + "x" + str(EXPECTED_HEIGHT)
         )
+    dims = (width, height)
 
     dest_dir = output_dir()
     os.makedirs(dest_dir, exist_ok=True)
